@@ -371,6 +371,51 @@ GOLD_STOP_LAYERS = {
          GROUP BY g.stop_asset_id"""),
 }
 
+GOLD_FACT_STOP_LAYERS = {
+    "bunching": """
+        SELECT f.stop_asset_id, count(*) AS bunched_count,
+               count(*) FILTER (
+                   WHERE coalesce(f.next_actual_headway_seconds > %(gap)s::numeric * f.scheduled_headway_seconds, false)
+               ) AS bunched_then_gap_count,
+               count(DISTINCT f.service_date) AS days_observed,
+               string_agg(DISTINCT f.route_short_name, ', ') AS route_short_names
+          FROM gold.fact_stop_arrival f
+         WHERE f.service_date BETWEEN %(from)s::date AND %(to)s::date
+           AND f.headway_complete
+           AND f.scheduled_headway_seconds > 0
+           AND f.actual_headway_seconds < %(bunched)s::numeric * f.scheduled_headway_seconds
+         GROUP BY f.stop_asset_id""",
+    "stop_wait": """
+        WITH per_dir AS (
+            SELECT f.stop_asset_id, f.route_asset_id, f.direction_code,
+                   count(DISTINCT f.service_date) AS days_observed,
+                   count(*) AS headways_observed,
+                   round(sum(f.actual_headway_seconds ^ 2) / (2 * sum(f.actual_headway_seconds)), 1)
+                       AS expected_actual_wait_seconds,
+                   round(sum(f.scheduled_headway_seconds ^ 2) / (2 * sum(f.scheduled_headway_seconds)), 1)
+                       AS expected_scheduled_wait_seconds,
+                   round(sum(f.actual_headway_seconds ^ 2) / (2 * sum(f.actual_headway_seconds))
+                         - sum(f.scheduled_headway_seconds ^ 2) / (2 * sum(f.scheduled_headway_seconds)), 1)
+                       AS excess_wait_seconds
+              FROM gold.fact_stop_arrival f
+             WHERE f.service_date BETWEEN %(from)s::date AND %(to)s::date
+               AND f.headway_complete
+               AND f.scheduled_headway_seconds > 0
+               AND f.actual_headway_seconds > 0
+             GROUP BY f.stop_asset_id, f.route_asset_id, f.direction_code
+        )
+        SELECT g.stop_asset_id,
+               round(sum(g.excess_wait_seconds * g.headways_observed) / nullif(sum(g.headways_observed), 0)) AS excess_wait_seconds,
+               round(sum(g.expected_actual_wait_seconds * g.headways_observed) / nullif(sum(g.headways_observed), 0)) AS expected_actual_wait_seconds,
+               round(sum(g.expected_scheduled_wait_seconds * g.headways_observed) / nullif(sum(g.headways_observed), 0)) AS expected_scheduled_wait_seconds,
+               sum(g.headways_observed) AS headways_observed,
+               max(g.days_observed) AS days_observed,
+               string_agg(DISTINCT r.route_short_name, ', ') AS route_short_names
+          FROM per_dir g
+          JOIN silver.route r ON r.asset_id = g.route_asset_id
+         GROUP BY g.stop_asset_id""",
+}
+
 GOLD_STOP_WRAP = """
 WITH m AS ({measure})
 SELECT a.asset_id, a.source_id, a.source_asset_key, a.subsector_id, ss.sector_id, s.stop_name, s.stop_code,
@@ -389,12 +434,22 @@ def gold_installed(db, signature: str) -> bool:
     return bool(db.fetch_one("SELECT to_regprocedure(%s) IS NOT NULL", (signature,))[0])
 
 
+def gold_fact_stop_arrival_ready(db) -> bool:
+    """Return True when gold.fact_stop_arrival exists and contains at least one row."""
+    if not bool(db.fetch_one("SELECT to_regclass('gold.fact_stop_arrival') IS NOT NULL")[0]):
+        return False
+    return bool(db.fetch_one("SELECT EXISTS (SELECT 1 FROM gold.fact_stop_arrival LIMIT 1)")[0])
+
+
 def gold_stop_layer(db, name: str, layer: dict, limit: int, today, thresholds: dict) -> tuple[dict, object, list[str]]:
-    """Stops with a measure from a gold function. Empty, not an error, while the function is not installed."""
+    """Stops with a measure from a gold table or function. Empty, not an error, while neither is ready."""
     import datetime as dt
-    signature, measure = GOLD_STOP_LAYERS[layer["gold_measure"]]
+    key = layer["gold_measure"]
+    signature, measure = GOLD_STOP_LAYERS[key]
     fc = {"type": "FeatureCollection", "layer": name, "features": []}
-    if not gold_installed(db, signature):
+    if gold_fact_stop_arrival_ready(db):
+        measure = GOLD_FACT_STOP_LAYERS[key]
+    elif not gold_installed(db, signature):
         return fc, None, []
     days = int(layer.get("window_days", 7))
     params = {"from": today - dt.timedelta(days=days - 1), "to": today, "limit": limit,

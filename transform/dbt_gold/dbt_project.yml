@@ -1,0 +1,18 @@
+# Halifax Digital Twin: Silver-to-Gold Kimball star schema (Phase 2-A).
+name: halifax_twin_gold
+version: "1.0.0"
+config-version: 2
+profile: halifax_twin_gold
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "logs"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  halifax_twin_gold:
+    +materialized: table
+    +schema: gold

@@ -1,0 +1,54 @@
+version: 2
+
+sources:
+  - name: bronze
+    schema: bronze
+    description: Raw landing register used for feed coverage calculations.
+    tables:
+      - name: feed_fetch
+        description: One row per feed download attempt.
+
+  - name: silver
+    schema: silver
+    description: Conformed 3NF Physical Model V1 tables.
+    tables:
+      - name: calendar_date
+        description: Conformed daily calendar (2015 to 2035).
+      - name: sector
+        description: City sectors in the Halifax Digital Twin taxonomy.
+      - name: subsector
+        description: City subsectors belonging to a sector.
+      - name: source
+        description: Registered data sources and publishing metadata.
+      - name: party
+        description: Organizations and parties that publish datasets or own assets.
+      - name: location
+        description: Spatial geometries and centroids (SRID 4326).
+      - name: asset
+        description: Supertype for physical and transit assets.
+      - name: event
+        description: Supertype for temporal events and observations.
+      - name: route
+        description: Transit routes (subtype of asset).
+      - name: stop
+        description: Transit stops and stations (subtype of asset).
+      - name: schedule_version
+        description: Published GTFS schedule versions and active date ranges.
+      - name: service_calendar
+        description: GTFS weekly service patterns per schedule version.
+      - name: service_calendar_exception
+        description: GTFS calendar date additions and removals.
+      - name: scheduled_trip
+        description: Planned transit trips per schedule version and service code.
+      - name: scheduled_stop_time
+        description: Planned arrival and departure offsets per scheduled trip stop.
+      - name: trip
+        description: Observed transit trip events (subtype of event).
+      - name: stop_arrival
+        description: Observed transit stop arrivals (subtype of event).
+      - name: vehicle_position
+        description: Partitioned GTFS-RT vehicle position telemetry.
+      - name: road_closure
+        description: Street and sidewalk closure events (subtype of event).
+      - name: building_permit
+        description: Issued building permit events (subtype of event).

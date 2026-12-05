@@ -1,0 +1,153 @@
+Gold_Table,Gold_Column,Data_Type,Key_Role,Silver_Source_Tables,Silver_Source_Columns,Transformation_Rule,Questions_Served
+dim_date,calendar_date,date,PK,silver.calendar_date,calendar_date,Direct 1:1 mapping; unique index ix_gold_dim_date_calendar_date,All
+dim_date,calendar_year,smallint,Attribute,silver.calendar_date,calendar_year,Direct,All
+dim_date,quarter_number,integer,Attribute,silver.calendar_date,quarter_number,Direct (1 to 4),All
+dim_date,month_number,integer,Attribute,silver.calendar_date,month_number,Direct (1 to 12),All
+dim_date,month_short_name,varchar(10),Attribute,silver.calendar_date,calendar_date,"to_char(calendar_date, 'Mon')::varchar(10)",All
+dim_date,year_month_code,varchar(7),Attribute,silver.calendar_date,calendar_date,"to_char(calendar_date, 'YYYY-MM')::varchar(7)",All
+dim_date,week_of_year_number,integer,Attribute,silver.calendar_date,week_of_year_number,Direct ISO week number,PWK-Q16
+dim_date,day_of_week_name,varchar(200),Attribute,silver.calendar_date,day_of_week_name,Direct,"TRN-Q02, TRN-Q03, TRN-Q05"
+dim_date,day_of_week_iso,integer,Attribute,silver.calendar_date,calendar_date,extract(isodow FROM calendar_date)::integer (1=Monday to 7=Sunday),"TRN-Q02, TRN-Q03, TRN-Q05"
+dim_date,weekend_flag,boolean,Attribute,silver.calendar_date,weekend_flag,Direct,"TRN-Q02, TRN-Q03, TRN-Q05"
+dim_date,statutory_holiday_flag,boolean,Attribute,silver.calendar_date,statutory_holiday_flag,Direct (Nova Scotia statutory holidays),"TRN-Q02, TRN-Q05"
+dim_date,holiday_name,varchar(200),Attribute,silver.calendar_date,holiday_name,Direct; NULL on non-holidays,"TRN-Q02, TRN-Q05"
+dim_date,season_name,varchar(200),Attribute,silver.calendar_date,season_name,"Direct (Winter, Spring, Summer, Fall)","TRN-Q02, TRN-Q11, HRE-Q08"
+dim_time_of_day,hour_of_day,integer,PK,(Generated),(Generated),generate_series(0 to 23) representing Halifax 24-hour clock; unique index ix_gold_dim_time_of_day_hour,"TRN-Q02, TRN-Q03"
+dim_time_of_day,hour_label,text,Attribute,(Generated),(Generated),"lpad(hour_of_day::text, 2, '0') || ':00'","TRN-Q02, TRN-Q03"
+dim_time_of_day,service_period_name,text,Attribute,(Generated),(Generated),"6-8 Morning rush, 9-14 Midday, 15-17 Afternoon rush, 18-21 Evening, else Overnight","TRN-Q02, TRN-Q03"
+dim_time_of_day,peak_period_flag,boolean,Attribute,(Generated),(Generated),"hour_of_day IN (6, 7, 8, 15, 16, 17)","TRN-Q02, TRN-Q03"
+dim_time_of_day,frequent_service_window_flag,boolean,Attribute,(Generated),(Generated),hour_of_day BETWEEN 7 AND 18 (mirrors config/business-rules.yaml frequent_service window),"TRN-Q02, TRN-Q03"
+dim_sector,subsector_id,varchar(30),PK,silver.subsector,subsector_id,Direct natural key; unique index ix_gold_dim_sector_subsector_id,All
+dim_sector,subsector_name,varchar(200),Attribute,silver.subsector,subsector_name,Direct,All
+dim_sector,sector_id,varchar(30),Attribute,"silver.subsector, silver.sector",sector_id,Joined via USING (sector_id),All
+dim_sector,sector_name,varchar(200),Attribute,silver.sector,sector_name,Joined on sector_id,All
+dim_sector,sector_description,varchar(2000),Attribute,silver.sector,sector_description,Joined on sector_id,All
+dim_sector,phase_number,integer,Attribute,silver.sector,phase_number,Joined on sector_id,All
+dim_source,source_id,varchar(30),PK,silver.source,source_id,Direct natural key; unique index ix_gold_dim_source_source_id,All
+dim_source,dataset_name,varchar(200),Attribute,silver.source,dataset_name,Direct,All
+dim_source,publisher_name,varchar(200),Attribute,"silver.source, silver.party",party_name,LEFT JOIN silver.party ON party_id = publisher_party_id,All
+dim_source,cadence_code,varchar(30),Attribute,silver.source,cadence_code,Direct,All
+dim_source,availability_code,varchar(30),Attribute,silver.source,availability_code,Direct,All
+dim_source,licence_name,varchar(200),Attribute,silver.source,licence_name,Direct,All
+dim_source,reliability_tier_code,varchar(30),Attribute,silver.source,reliability_tier_code,Direct,All
+dim_source,source_status_code,varchar(30),Attribute,silver.source,source_status_code,Direct,All
+dim_route,route_asset_id,bigint,PK,silver.route,asset_id,Direct route asset_id; unique index ix_gold_dim_route_route_asset_id,"TRN-Q01, TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05, TRN-Q11, TRN-Q25, PWK-Q16"
+dim_route,source_asset_key,varchar(100),NK,silver.asset,source_asset_key,"JOIN silver.asset ON asset_id = r.asset_id (GTFS route_id)","TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05, TRN-Q11"
+dim_route,route_short_name,varchar(200),Attribute,silver.route,route_short_name,Direct,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05, TRN-Q11"
+dim_route,route_long_name,varchar(200),Attribute,silver.route,route_long_name,Direct,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05, TRN-Q11"
+dim_route,route_mode_code,varchar(30),Attribute,silver.route,route_mode_code,"Direct (Bus, Ferry)","TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05"
+dim_route,asset_status_code,varchar(30),Attribute,silver.asset,asset_status_code,"Joined on asset_id (Active, Planned, Retired; note DQ-025 on Inactive)","TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05"
+dim_route,subsector_id,varchar(30),FK -> dim_sector,silver.asset,subsector_id,Joined on asset_id,All
+dim_route,source_id,varchar(30),FK -> dim_source,silver.asset,source_id,Joined on asset_id,All
+dim_route,centroid_latitude,"numeric(9,6)",Attribute,silver.location,centroid_latitude,LEFT JOIN silver.location ON location_id = a.location_id,"TRN-Q02, TRN-Q25"
+dim_route,centroid_longitude,"numeric(9,6)",Attribute,silver.location,centroid_longitude,LEFT JOIN silver.location ON location_id = a.location_id,"TRN-Q02, TRN-Q25"
+dim_route,valid_from_ts,timestamptz,Audit,silver.route,valid_from_ts,Current Silver SCD Type 2 version start timestamp,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q05, TRN-Q11"
+dim_route,dw_loaded_ts,timestamptz,Audit,silver.route,dw_loaded_ts,Direct,All
+dim_stop,stop_asset_id,bigint,PK,silver.stop,asset_id,Direct stop asset_id; unique index ix_gold_dim_stop_stop_asset_id,"TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+dim_stop,source_asset_key,varchar(100),NK,silver.asset,source_asset_key,"JOIN silver.asset ON asset_id = s.asset_id (GTFS stop_id)",TRN-Q04
+dim_stop,stop_code,varchar(30),Attribute,silver.stop,stop_code,Direct (HRM rider-facing stop number),"TRN-Q03, TRN-Q04"
+dim_stop,stop_name,varchar(200),Attribute,silver.stop,stop_name,Direct,"TRN-Q03, TRN-Q04, TRN-Q11"
+dim_stop,stop_kind_code,varchar(30),Attribute,silver.stop,stop_kind_code,Direct,TRN-Q04
+dim_stop,parent_stop_asset_id,bigint,Attribute,silver.stop,parent_stop_asset_id,Direct,TRN-Q04
+dim_stop,wheelchair_boarding_code,varchar(30),Attribute,silver.stop,wheelchair_boarding_code,Direct,TRN-Q04
+dim_stop,shelter_flag,boolean,Attribute,silver.stop,shelter_flag,Direct,TRN-Q04
+dim_stop,asset_status_code,varchar(30),Attribute,silver.asset,asset_status_code,Joined on asset_id,TRN-Q04
+dim_stop,subsector_id,varchar(30),FK -> dim_sector,silver.asset,subsector_id,Joined on asset_id,All
+dim_stop,source_id,varchar(30),FK -> dim_source,silver.asset,source_id,Joined on asset_id,All
+dim_stop,centroid_latitude,"numeric(9,6)",Attribute,silver.location,centroid_latitude,LEFT JOIN silver.location ON location_id = a.location_id,"TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+dim_stop,centroid_longitude,"numeric(9,6)",Attribute,silver.location,centroid_longitude,LEFT JOIN silver.location ON location_id = a.location_id,"TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+dim_stop,valid_from_ts,timestamptz,Audit,silver.stop,valid_from_ts,Current Silver SCD Type 2 version start timestamp,"TRN-Q03, TRN-Q04, TRN-Q11"
+dim_stop,dw_loaded_ts,timestamptz,Audit,silver.stop,dw_loaded_ts,Direct,All
+dim_route_segment_distance,route_asset_id,bigint,PK / FK -> dim_route,"silver.scheduled_trip, silver.trip",route_asset_id,Union of consecutive scheduled stop pairs and consecutive observed stop arrival pairs per route; composite unique index ix_gold_dim_route_segment_distance_pk,TRN-Q11
+dim_route_segment_distance,from_stop_asset_id,bigint,PK / FK -> dim_stop,"silver.scheduled_stop_time, silver.stop_arrival",stop_asset_id,Origin stop at stop_sequence_number n,TRN-Q11
+dim_route_segment_distance,to_stop_asset_id,bigint,PK / FK -> dim_stop,"silver.scheduled_stop_time, silver.stop_arrival",stop_asset_id,Destination stop at stop_sequence_number n + 1,TRN-Q11
+dim_route_segment_distance,straight_line_metres,numeric,Measure,silver.location,location_geometry,"round(ST_Distance(lf.location_geometry::geography, lt.location_geometry::geography)::numeric, 1)",TRN-Q11
+dim_route_segment_distance,route_path_metres,numeric,Measure,silver.location,location_geometry,"round(route_m::numeric, 1) via ST_LineSubstring along route ST_LineString when both stops are within 80 m and ordered forward; straight-line fallback otherwise",TRN-Q11
+fact_stop_arrival,arrival_event_id,bigint,PK,silver.stop_arrival,event_id,Incremental unique_key (delete+insert); 1:1 with Stop Arrival event,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+fact_stop_arrival,service_date,date,FK -> dim_date,silver.event,event_date,Service date from Trip event (te.event_date),"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,arrival_date,date,FK -> dim_date,silver.event,event_date,Calendar date from Stop Arrival event (ae.event_date; note DQ-061),"TRN-Q02, TRN-Q09"
+fact_stop_arrival,hour_of_day,integer,FK -> dim_time_of_day,silver.event,event_start_ts,extract(hour FROM ae.event_start_ts AT TIME ZONE 'America/Halifax')::integer,"TRN-Q02, TRN-Q03"
+fact_stop_arrival,trip_event_id,bigint,Degenerate,silver.stop_arrival,trip_event_id,Direct Trip event_id,"TRN-Q02, TRN-Q11"
+fact_stop_arrival,source_trip_key,varchar,Degenerate,silver.event,source_event_key,"split_part(te.source_event_key, '|', 1)::varchar","TRN-Q02, TRN-Q03, TRN-Q04"
+fact_stop_arrival,scheduled_trip_id,bigint,Degenerate,silver.scheduled_trip,scheduled_trip_id,Matched via gold.planned_stop_time(service_date) on source_trip_key and stop_sequence_number; NULL for unscheduled trips,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,route_asset_id,bigint,FK -> dim_route,silver.trip,route_asset_id,Direct from silver.trip,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,route_short_name,varchar(200),Degenerate,silver.route,route_short_name,Joined on t.route_asset_id,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,direction_code,varchar(30),Degenerate,silver.scheduled_trip,direction_code,From gold.planned_stop_time(service_date) match (0 or 1; NULL if unscheduled),"TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,stop_sequence_number,integer,Degenerate,silver.stop_arrival,stop_sequence_number,Direct,TRN-Q11
+fact_stop_arrival,stop_asset_id,bigint,FK -> dim_stop,silver.stop_arrival,stop_asset_id,Direct,"TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+fact_stop_arrival,stop_code,varchar(30),Degenerate,silver.stop,stop_code,Joined on sa.stop_asset_id,"TRN-Q03, TRN-Q04"
+fact_stop_arrival,stop_name,varchar(200),Degenerate,silver.stop,stop_name,Joined on sa.stop_asset_id,"TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,subsector_id,varchar(30),FK -> dim_sector,silver.event,subsector_id,From Stop Arrival event ae.subsector_id,All
+fact_stop_arrival,source_id,varchar(30),FK -> dim_source,silver.event,source_id,From Stop Arrival event ae.source_id ('SRC-002'),All
+fact_stop_arrival,actual_arrival_ts,timestamptz,Degenerate,silver.event,event_start_ts,From Stop Arrival event ae.event_start_ts,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q09, TRN-Q11"
+fact_stop_arrival,actual_departure_ts,timestamptz,Degenerate,silver.stop_arrival,actual_departure_ts,Direct,TRN-Q11
+fact_stop_arrival,scheduled_arrival_ts,timestamptz,Degenerate,silver.scheduled_stop_time,scheduled_arrival_time,From gold.planned_stop_time(service_date) in America/Halifax time,"TRN-Q02, TRN-Q03, TRN-Q04, TRN-Q11"
+fact_stop_arrival,scheduled_departure_ts,timestamptz,Degenerate,silver.scheduled_stop_time,scheduled_departure_time,From gold.planned_stop_time(service_date) in America/Halifax time,TRN-Q11
+fact_stop_arrival,reported_delay_seconds,integer,Measure,silver.stop_arrival,reported_delay_seconds,Direct from GTFS-RT feed,"TRN-Q02, TRN-Q09"
+fact_stop_arrival,actual_headway_seconds,numeric,Measure,"silver.event, silver.stop_arrival",event_start_ts,"extract(epoch FROM actual_arrival_ts - lag(actual_arrival_ts) OVER (PARTITION BY service_date, stop_asset_id, route_asset_id, direction_code ORDER BY actual_arrival_ts, source_trip_key))::numeric on scheduled arrivals","TRN-Q03, TRN-Q04"
+fact_stop_arrival,scheduled_headway_seconds,numeric,Measure,silver.scheduled_stop_time,scheduled_arrival_time,"extract(epoch FROM scheduled_arrival_ts - lag(scheduled_arrival_ts) OVER (PARTITION BY service_date, stop_asset_id, route_asset_id, direction_code ORDER BY scheduled_arrival_ts, source_trip_key))::numeric","TRN-Q03, TRN-Q04"
+fact_stop_arrival,next_actual_headway_seconds,numeric,Measure,"silver.event, silver.stop_arrival",event_start_ts,"extract(epoch FROM lead(actual_arrival_ts) OVER (...) - actual_arrival_ts)::numeric on scheduled arrivals",TRN-Q03
+fact_stop_arrival,headway_complete,boolean,Flag,"silver.scheduled_stop_time, silver.stop_arrival","scheduled_arrival_time, event_start_ts","coalesce(abs(planned_rank - lag(planned_rank) OVER actual_order) = 1, false); matches gold.stop_headway","TRN-Q03, TRN-Q04"
+fact_stop_arrival,prev_stop_asset_id,bigint,FK -> dim_stop,silver.stop_arrival,stop_asset_id,lag(stop_asset_id) within trip_event_id when prev_stop_seq = stop_sequence_number - 1 and scheduled endpoints are non-null,TRN-Q11
+fact_stop_arrival,prev_stop_name,varchar(200),Degenerate,silver.stop,stop_name,lag(stop_name) within trip_event_id when consecutive scheduled segment exists,TRN-Q11
+fact_stop_arrival,segment_actual_seconds,numeric,Measure,"silver.stop_arrival, silver.event","event_start_ts, actual_departure_ts","extract(epoch FROM actual_arrival_ts - coalesce(prev_actual_departure_ts, prev_actual_arrival_ts))::numeric when consecutive scheduled segment exists",TRN-Q11
+fact_stop_arrival,segment_scheduled_seconds,numeric,Measure,silver.scheduled_stop_time,"scheduled_arrival_time, scheduled_departure_time",extract(epoch FROM scheduled_arrival_ts - prev_scheduled_departure_ts)::numeric when consecutive scheduled segment exists,TRN-Q11
+fact_stop_arrival,on_time_flag,boolean,Flag,silver.stop_arrival,reported_delay_seconds,reported_delay_seconds BETWEEN -60 AND 300 (interim config/business-rules.yaml limits),TRN-Q02
+fact_stop_arrival,late_flag,boolean,Flag,silver.stop_arrival,reported_delay_seconds,reported_delay_seconds > 300 (interim config/business-rules.yaml late limit),TRN-Q02
+fact_stop_arrival,early_flag,boolean,Flag,silver.stop_arrival,reported_delay_seconds,reported_delay_seconds < -60 (interim config/business-rules.yaml early limit),TRN-Q02
+fact_stop_arrival,bunched_flag,boolean,Flag,(Derived),(Derived),"coalesce(headway_complete AND scheduled_headway_seconds > 0 AND actual_headway_seconds < 0.25 * scheduled_headway_seconds, false)",TRN-Q03
+fact_stop_arrival,bunched_then_long_gap_flag,boolean,Flag,(Derived),(Derived),"coalesce(bunched_flag AND next_actual_headway_seconds > 1.5 * scheduled_headway_seconds, false)",TRN-Q03
+fact_stop_arrival,dw_refreshed_ts,timestamptz,Audit,(Generated),(Generated),now() when incremental dbt batch wrote the row,All
+fact_scheduled_trip_daily,service_date,date,PK / FK -> dim_date,"bronze.feed_fetch, silver.service_calendar","fetched_ts, start_date, end_date",Service dates from min SRC-002 successful fetch date in America/Halifax to current Halifax date; composite incremental unique_key with scheduled_trip_id,TRN-Q05
+fact_scheduled_trip_daily,scheduled_trip_id,bigint,PK,silver.scheduled_trip,scheduled_trip_id,"From gold.scheduled_trip_status(service_date, now(), 300)",TRN-Q05
+fact_scheduled_trip_daily,source_trip_key,varchar,Degenerate,silver.scheduled_trip,source_trip_key,From gold.scheduled_trip_status,TRN-Q05
+fact_scheduled_trip_daily,route_asset_id,bigint,FK -> dim_route,silver.scheduled_trip,route_asset_id,From gold.scheduled_trip_status,TRN-Q05
+fact_scheduled_trip_daily,route_short_name,varchar,Degenerate,silver.route,route_short_name,From gold.scheduled_trip_status,TRN-Q05
+fact_scheduled_trip_daily,direction_code,varchar,Degenerate,silver.scheduled_trip,direction_code,From gold.scheduled_trip_status,TRN-Q05
+fact_scheduled_trip_daily,trip_headsign,varchar,Attribute,silver.scheduled_trip,trip_headsign,From gold.scheduled_trip_status,TRN-Q05
+fact_scheduled_trip_daily,first_departure_ts,timestamptz,Degenerate,silver.scheduled_stop_time,scheduled_departure_time,min((service_date + scheduled_departure_time) AT TIME ZONE 'America/Halifax'),TRN-Q05
+fact_scheduled_trip_daily,last_arrival_ts,timestamptz,Degenerate,silver.scheduled_stop_time,scheduled_arrival_time,max((service_date + scheduled_arrival_time) AT TIME ZONE 'America/Halifax'),TRN-Q05
+fact_scheduled_trip_daily,trip_event_id,bigint,Degenerate,silver.event,event_id,Matched SRC-002 Trip event id; NULL if never in feed,TRN-Q05
+fact_scheduled_trip_daily,trip_status,varchar,Attribute,"silver.event, silver.vehicle_position, bronze.feed_fetch","event_status_code, fetched_ts","Cancelled / Seen / Not yet due / Not seen / Not covered using 300 s fetch gap coverage",TRN-Q05
+fact_scheduled_trip_daily,coverage_gap_seconds,integer,Attribute,(Constant),(Constant),300::integer (interim config/business-rules.yaml coverage_gap_seconds),TRN-Q05
+fact_scheduled_trip_daily,dw_refreshed_ts,timestamptz,Audit,(Generated),(Generated),now() when incremental dbt batch wrote the row,All
+fact_road_closure,closure_event_id,bigint,PK,"silver.road_closure, silver.event",event_id,Direct 1:1 where event_type_code = 'Road Closure',"TRN-Q09, TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,source_event_key,varchar(100),Degenerate,silver.event,source_event_key,Direct ArcGIS closure key,"TRN-Q25, PWK-Q13"
+fact_road_closure,start_date,date,FK -> dim_date,silver.event,event_date,Closure start Halifax date (e.event_date),"TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,event_start_ts,timestamptz,Degenerate,silver.event,event_start_ts,Direct,"TRN-Q09, TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,event_end_ts,timestamptz,Degenerate,silver.event,event_end_ts,Direct; NULL if open-ended,"TRN-Q09, TRN-Q25, PWK-Q13"
+fact_road_closure,event_status_code,varchar(30),Attribute,silver.event,event_status_code,Direct,"TRN-Q25, PWK-Q13"
+fact_road_closure,subsector_id,varchar(30),FK -> dim_sector,silver.event,subsector_id,Direct ('PWK-06'),All
+fact_road_closure,source_id,varchar(30),FK -> dim_source,silver.event,source_id,Direct ('SRC-015'),All
+fact_road_closure,closure_type_code,varchar(30),Attribute,silver.road_closure,closure_type_code,"Direct (Full, Partial, Lane, Sidewalk)","TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,closure_reason_code,varchar(30),Attribute,silver.road_closure,closure_reason_code,Direct,"TRN-Q09, TRN-Q25, PWK-Q13"
+fact_road_closure,detour_description,varchar(2000),Attribute,silver.road_closure,detour_description,Direct,"TRN-Q25, PWK-Q16"
+fact_road_closure,location_name,varchar(200),Attribute,silver.location,location_name,LEFT JOIN silver.location ON location_id = e.location_id,"TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,centroid_latitude,"numeric(9,6)",Attribute,silver.location,centroid_latitude,LEFT JOIN silver.location ON location_id = e.location_id,"TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,centroid_longitude,"numeric(9,6)",Attribute,silver.location,centroid_longitude,LEFT JOIN silver.location ON location_id = e.location_id,"TRN-Q25, PWK-Q13, PWK-Q16"
+fact_road_closure,planned_duration_days,numeric,Measure,silver.event,"event_start_ts, event_end_ts","CASE WHEN event_end_ts IS NOT NULL THEN round((extract(epoch FROM event_end_ts - event_start_ts) / 86400.0)::numeric, 1) END","TRN-Q25, PWK-Q13"
+fact_road_closure,in_effect_flag,boolean,Flag,silver.event,"event_start_ts, event_end_ts",event_start_ts <= now() AND event_end_ts IS NOT NULL AND event_end_ts > now(),"TRN-Q25, PWK-Q13"
+fact_road_closure,near_bus_route_count,integer,Measure,"silver.location, silver.route, silver.asset",location_geometry,"Count of distinct Active routes where ST_DWithin(ST_Transform(closure_geom, 32620), ST_Transform(route_geom, 32620), 20.0)","TRN-Q25, PWK-Q16"
+fact_road_closure,near_bus_route_flag,boolean,Flag,(Derived),near_bus_route_count,"coalesce(near_bus_route_count, 0) > 0","TRN-Q25, PWK-Q16"
+fact_road_closure,dw_refreshed_ts,timestamptz,Audit,(Generated),(Generated),now() when dbt table was built,All
+fact_building_permit,permit_event_id,bigint,PK,"silver.building_permit, silver.event",event_id,Direct 1:1 where event_type_code = 'Building Permit',"HRE-Q08, HRE-Q29, HRE-Q30"
+fact_building_permit,permit_number,varchar(100),Degenerate,silver.event,source_event_key,Direct from e.source_event_key,"HRE-Q29, HRE-Q30"
+fact_building_permit,issue_date,date,FK -> dim_date,silver.event,event_date,Halifax date permit issued (e.event_date),"HRE-Q08, HRE-Q29, HRE-Q30"
+fact_building_permit,issue_year,integer,Attribute,silver.event,event_date,extract(year FROM e.event_date)::integer,"HRE-Q08, HRE-Q29"
+fact_building_permit,completion_date,date,FK -> dim_date,silver.event,event_end_ts,(e.event_end_ts AT TIME ZONE 'America/Halifax')::date; NULL if uncompleted,HRE-Q30
+fact_building_permit,issue_ts,timestamptz,Degenerate,silver.event,event_start_ts,Direct from e.event_start_ts,HRE-Q30
+fact_building_permit,completion_ts,timestamptz,Degenerate,silver.event,event_end_ts,Direct from e.event_end_ts,HRE-Q30
+fact_building_permit,event_status_code,varchar(30),Attribute,silver.event,event_status_code,Direct,"HRE-Q29, HRE-Q30"
+fact_building_permit,subsector_id,varchar(30),FK -> dim_sector,silver.event,subsector_id,Direct ('HRE-09'),All
+fact_building_permit,source_id,varchar(30),FK -> dim_source,silver.event,source_id,Direct ('SRC-066'),All
+fact_building_permit,permit_type_code,varchar(30),Attribute,silver.building_permit,permit_type_code,"Direct (New, Alteration, Demolition)","HRE-Q08, HRE-Q29, HRE-Q30"
+fact_building_permit,work_description,varchar(2000),Attribute,silver.building_permit,work_description,Direct,HRE-Q29
+fact_building_permit,construction_value_amount,"numeric(15,2)",Measure,silver.building_permit,construction_value_amount,Direct (CAD),HRE-Q29
+fact_building_permit,units_created_count,integer,Measure,silver.building_permit,units_created_count,Direct,"HRE-Q08, HRE-Q29"
+fact_building_permit,units_removed_count,integer,Measure,silver.building_permit,units_removed_count,Direct,"HRE-Q08, HRE-Q29"
+fact_building_permit,net_units_count,integer,Measure,silver.building_permit,"units_created_count, units_removed_count","coalesce(units_created_count, 0) - coalesce(units_removed_count, 0)","HRE-Q08, HRE-Q29"
+fact_building_permit,issue_to_completion_days,integer,Measure,silver.event,"event_start_ts, event_end_ts","CASE WHEN event_end_ts IS NOT NULL AND event_end_ts >= event_start_ts THEN round(extract(epoch FROM event_end_ts - event_start_ts) / 86400.0)::integer END",HRE-Q30
+fact_building_permit,location_name,varchar(200),Attribute,silver.location,location_name,LEFT JOIN silver.location ON location_id = e.location_id,"HRE-Q08, HRE-Q29"
+fact_building_permit,centroid_latitude,"numeric(9,6)",Attribute,silver.location,centroid_latitude,LEFT JOIN silver.location ON location_id = e.location_id,"HRE-Q08, HRE-Q29"
+fact_building_permit,centroid_longitude,"numeric(9,6)",Attribute,silver.location,centroid_longitude,LEFT JOIN silver.location ON location_id = e.location_id,"HRE-Q08, HRE-Q29"
+fact_building_permit,dw_refreshed_ts,timestamptz,Audit,(Generated),(Generated),now() when dbt table was built,All
