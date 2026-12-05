@@ -532,3 +532,142 @@ def test_gzip_compression_for_large_responses(client):
     assert r.headers.get("content-encoding") == "gzip"
     assert len(r.content) >= 1000
     assert errors(r.json(), "StoryListResponse") == []
+
+
+def test_gold_star_tables_reconcile_with_gold_functions(client, monkeypatch):
+    import psycopg
+    from halifax_api import layers, numbers
+    from .conftest import TEST_DB_URL
+
+    endpoints = [
+        "/v1/numbers/trn.late_share_7d",
+        "/v1/numbers/trn.late_share_by_hour",
+        "/v1/numbers/trn.bunched_share_7d",
+        "/v1/numbers/trn.excess_wait_7d",
+        "/v1/layers/bunching-stops",
+        "/v1/layers/stop-wait",
+    ]
+    client.app.state.cache.clear()
+    numbers._SHARED.clear()
+
+    baseline = {}
+    for url in endpoints:
+        r = client.get(url)
+        assert r.status_code == 200, (url, r.text)
+        baseline[url] = r.json()["data"]
+
+    populate_sql = """
+    DROP TABLE IF EXISTS gold.fact_stop_arrival;
+    CREATE TABLE gold.fact_stop_arrival AS
+    WITH obs AS (
+        SELECT o.*,
+               lag(o.stop_asset_id) OVER w AS prev_stop_asset_id,
+               lag(o.stop_name) OVER w AS prev_stop_name,
+               lag(o.stop_sequence_number) OVER w AS prev_seq,
+               lag(o.actual_departure_ts) OVER w AS prev_actual_dep,
+               lag(o.actual_arrival_ts) OVER w AS prev_actual_arr,
+               lag(o.scheduled_departure_ts) OVER w AS prev_sched_dep
+          FROM generate_series(
+                   (now() AT TIME ZONE 'America/Halifax')::date - 6,
+                   (now() AT TIME ZONE 'America/Halifax')::date,
+                   interval '1 day'
+               ) AS d(day)
+         CROSS JOIN LATERAL gold.observed_stop_arrival(d.day::date) AS o
+        WINDOW w AS (PARTITION BY o.trip_event_id ORDER BY o.stop_sequence_number)
+    ),
+    hw AS (
+        SELECT h.*
+          FROM generate_series(
+                   (now() AT TIME ZONE 'America/Halifax')::date - 6,
+                   (now() AT TIME ZONE 'America/Halifax')::date,
+                   interval '1 day'
+               ) AS d(day)
+         CROSS JOIN LATERAL gold.stop_headway(d.day::date) AS h
+    )
+    SELECT row_number() OVER (ORDER BY o.service_date, o.trip_event_id, o.stop_sequence_number)::bigint AS arrival_event_id,
+           o.service_date,
+           (o.actual_arrival_ts AT TIME ZONE 'America/Halifax')::date AS arrival_date,
+           extract(hour FROM o.actual_arrival_ts AT TIME ZONE 'America/Halifax')::integer AS hour_of_day,
+           o.trip_event_id,
+           o.source_trip_key,
+           o.scheduled_trip_id,
+           o.route_asset_id,
+           o.route_short_name,
+           o.direction_code,
+           o.stop_sequence_number,
+           o.stop_asset_id,
+           o.stop_code,
+           o.stop_name,
+           'TRN-01'::varchar AS subsector_id,
+           'SRC-002'::varchar AS source_id,
+           o.actual_arrival_ts,
+           o.actual_departure_ts,
+           o.scheduled_arrival_ts,
+           o.scheduled_departure_ts,
+           o.reported_delay_seconds,
+           h.actual_headway_seconds,
+           h.scheduled_headway_seconds,
+           h.next_actual_headway_seconds,
+           coalesce(h.headway_complete, false) AS headway_complete,
+           CASE WHEN o.prev_seq = o.stop_sequence_number - 1 THEN o.prev_stop_asset_id ELSE NULL END AS prev_stop_asset_id,
+           CASE WHEN o.prev_seq = o.stop_sequence_number - 1 THEN o.prev_stop_name ELSE NULL END AS prev_stop_name,
+           CASE WHEN o.prev_seq = o.stop_sequence_number - 1
+                THEN extract(epoch FROM o.actual_arrival_ts - coalesce(o.prev_actual_dep, o.prev_actual_arr))::numeric
+                ELSE NULL END AS segment_actual_seconds,
+           CASE WHEN o.prev_seq = o.stop_sequence_number - 1
+                     AND o.prev_sched_dep IS NOT NULL AND o.scheduled_arrival_ts IS NOT NULL
+                THEN extract(epoch FROM o.scheduled_arrival_ts - o.prev_sched_dep)::numeric
+                ELSE NULL END AS segment_scheduled_seconds,
+           (o.reported_delay_seconds BETWEEN -60 AND 300) AS on_time_flag,
+           (o.reported_delay_seconds > 300) AS late_flag,
+           (o.reported_delay_seconds < -60) AS early_flag,
+           coalesce(h.headway_complete AND h.scheduled_headway_seconds > 0
+                    AND h.actual_headway_seconds < 0.25 * h.scheduled_headway_seconds, false) AS bunched_flag,
+           coalesce(h.headway_complete AND h.scheduled_headway_seconds > 0
+                    AND h.actual_headway_seconds < 0.25 * h.scheduled_headway_seconds
+                    AND h.next_actual_headway_seconds > 1.5 * h.scheduled_headway_seconds, false) AS bunched_then_long_gap_flag,
+           now() AS dw_refreshed_ts
+      FROM obs o
+      LEFT JOIN hw h
+        ON h.service_date = o.service_date
+       AND h.trip_event_id = o.trip_event_id
+       AND h.stop_asset_id = o.stop_asset_id
+       AND h.actual_arrival_ts = o.actual_arrival_ts;
+    """
+
+    orig_gold_table = numbers._gold_table
+    table_calls = []
+
+    def spy_gold_table(db, relname):
+        res = orig_gold_table(db, relname)
+        table_calls.append((relname, res))
+        return res
+
+    orig_layer_ready = layers.gold_fact_stop_arrival_ready
+    layer_calls = []
+
+    def spy_layer_ready(db):
+        res = orig_layer_ready(db)
+        layer_calls.append(res)
+        return res
+
+    try:
+        with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
+            conn.execute(populate_sql)
+        client.app.state.cache.clear()
+        numbers._SHARED.clear()
+        monkeypatch.setattr(numbers, "_gold_table", spy_gold_table)
+        monkeypatch.setattr(layers, "gold_fact_stop_arrival_ready", spy_layer_ready)
+
+        for url in endpoints:
+            r = client.get(url)
+            assert r.status_code == 200, (url, r.text)
+            assert r.json()["data"] == baseline[url], url
+
+        assert ("gold.fact_stop_arrival", True) in table_calls
+        assert layer_calls == [True, True]
+    finally:
+        with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
+            conn.execute("DROP TABLE IF EXISTS gold.fact_stop_arrival")
+        client.app.state.cache.clear()
+        numbers._SHARED.clear()

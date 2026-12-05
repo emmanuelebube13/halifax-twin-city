@@ -1,0 +1,556 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Conformed daily calendar dimension derived from silver.calendar_date (2015 to 2035).
+    columns:
+      - name: calendar_date
+        description: Calendar date primary key.
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_date_calendar_date_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_date_calendar_date_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: calendar_year
+        description: Four-digit calendar year.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_date_calendar_year_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: day_of_week_iso
+        description: ISO day of week (1 = Monday to 7 = Sunday).
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_date_day_of_week_iso_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+
+  - name: dim_time_of_day
+    description: Conformed 24-hour Halifax time-of-day dimension (hours 0 to 23).
+    columns:
+      - name: hour_of_day
+        description: Hour of day in America/Halifax time (0 to 23).
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_time_of_day_hour_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_time_of_day_hour_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: service_period_name
+        description: Transit service period classification for the hour.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_time_of_day_service_period_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+          - accepted_values:
+              name: gold_dq_001_dim_time_of_day_service_period_accepted
+              arguments:
+                values: ["Morning rush", "Midday", "Afternoon rush", "Evening", "Overnight"]
+              config: {tags: ["GOLD-DQ-001"]}
+
+  - name: dim_sector
+    description: Conformed subsector and sector hierarchy dimension.
+    columns:
+      - name: subsector_id
+        description: Subsector primary key (for example TRN-01, PWK-06, HRE-09).
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_sector_subsector_id_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_sector_subsector_id_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: sector_id
+        description: Parent sector identifier.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_sector_sector_id_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+
+  - name: dim_source
+    description: Conformed data source dimension joined with publishing party metadata.
+    columns:
+      - name: source_id
+        description: Registered data source primary key (for example SRC-002, SRC-015, SRC-066).
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_source_source_id_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_source_source_id_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: dataset_name
+        description: Human-readable dataset title.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_source_dataset_name_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+
+  - name: dim_route
+    description: Transit route dimension combining silver.route, silver.asset, and silver.location.
+    columns:
+      - name: route_asset_id
+        description: Route asset primary key.
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_route_route_asset_id_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_route_route_asset_id_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: route_short_name
+        description: Public route number or short identifier.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_route_short_name_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: subsector_id
+        description: Subsector foreign key referencing dim_sector.
+        data_tests:
+          - not_null:
+              name: gold_dq_003_dim_route_subsector_not_null
+              config: {tags: ["GOLD-DQ-003"]}
+          - relationships:
+              name: gold_dq_003_dim_route_subsector_fk
+              arguments:
+                to: ref('dim_sector')
+                field: subsector_id
+              config: {tags: ["GOLD-DQ-003"]}
+      - name: source_id
+        description: Source foreign key referencing dim_source.
+        data_tests:
+          - not_null:
+              name: gold_dq_003_dim_route_source_not_null
+              config: {tags: ["GOLD-DQ-003"]}
+          - relationships:
+              name: gold_dq_003_dim_route_source_fk
+              arguments:
+                to: ref('dim_source')
+                field: source_id
+              config: {tags: ["GOLD-DQ-003"]}
+
+  - name: dim_stop
+    description: Transit stop dimension combining silver.stop, silver.asset, and silver.location.
+    columns:
+      - name: stop_asset_id
+        description: Stop asset primary key.
+        data_tests:
+          - unique:
+              name: gold_dq_001_dim_stop_stop_asset_id_unique
+              config: {tags: ["GOLD-DQ-001"]}
+          - not_null:
+              name: gold_dq_001_dim_stop_stop_asset_id_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: stop_name
+        description: Public transit stop name.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_stop_stop_name_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+      - name: subsector_id
+        description: Subsector foreign key referencing dim_sector.
+        data_tests:
+          - not_null:
+              name: gold_dq_003_dim_stop_subsector_not_null
+              config: {tags: ["GOLD-DQ-003"]}
+          - relationships:
+              name: gold_dq_003_dim_stop_subsector_fk
+              arguments:
+                to: ref('dim_sector')
+                field: subsector_id
+              config: {tags: ["GOLD-DQ-003"]}
+      - name: source_id
+        description: Source foreign key referencing dim_source.
+        data_tests:
+          - not_null:
+              name: gold_dq_003_dim_stop_source_not_null
+              config: {tags: ["GOLD-DQ-003"]}
+          - relationships:
+              name: gold_dq_003_dim_stop_source_fk
+              arguments:
+                to: ref('dim_source')
+                field: source_id
+              config: {tags: ["GOLD-DQ-003"]}
+
+  - name: dim_route_segment_distance
+    description: Precomputed straight-line and route-path distances in metres for consecutive stop pairs per route.
+    columns:
+      - name: route_asset_id
+        description: Route asset key referencing dim_route.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_route_segment_distance_route_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+          - relationships:
+              name: gold_dq_003_dim_route_segment_distance_route_fk
+              arguments:
+                to: ref('dim_route')
+                field: route_asset_id
+              config: {tags: ["GOLD-DQ-003"]}
+      - name: from_stop_asset_id
+        description: Upstream stop asset key referencing dim_stop.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_route_segment_distance_from_stop_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+          - relationships:
+              name: gold_dq_003_dim_route_segment_distance_from_stop_fk
+              arguments:
+                to: ref('dim_stop')
+                field: stop_asset_id
+              config: {tags: ["GOLD-DQ-003"]}
+      - name: to_stop_asset_id
+        description: Downstream stop asset key referencing dim_stop.
+        data_tests:
+          - not_null:
+              name: gold_dq_001_dim_route_segment_distance_to_stop_not_null
+              config: {tags: ["GOLD-DQ-001"]}
+          - relationships:
+              name: gold_dq_003_dim_route_segment_distance_to_stop_fk
+              arguments:
+                to: ref('dim_stop')
+                field: stop_asset_id
+              config: {tags: ["GOLD-DQ-003"]}
+      - name: straight_line_metres
+        description: Straight-line geodesic distance between the two stops in metres.
+      - name: route_path_metres
+        description: Route-shape distance along the LineString in metres, falling back to straight-line distance.
+
+  - name: fact_stop_arrival
+    description: Incremental transit stop arrival fact supporting TRN-Q02, TRN-Q03, TRN-Q04, and TRN-Q11.
+    columns:
+      - name: arrival_event_id
+        description: Primary key corresponding to silver.stop_arrival.event_id.
+        data_tests:
+          - unique:
+              name: gold_dq_002_fact_stop_arrival_event_id_unique
+              config: {tags: ["GOLD-DQ-002"]}
+          - not_null:
+              name: gold_dq_002_fact_stop_arrival_event_id_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: service_date
+        description: GTFS service date referencing dim_date.
+        data_tests:
+          - not_null:
+              name: gold_dq_004_fact_stop_arrival_service_date_not_null
+              config: {tags: ["GOLD-DQ-004"]}
+          - relationships:
+              name: gold_dq_004_fact_stop_arrival_service_date_fk
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+              config: {tags: ["GOLD-DQ-004"]}
+      - name: arrival_date
+        description: Calendar date of actual arrival referencing dim_date.
+        data_tests:
+          - not_null:
+              name: gold_dq_004_fact_stop_arrival_arrival_date_not_null
+              config: {tags: ["GOLD-DQ-004"]}
+          - relationships:
+              name: gold_dq_004_fact_stop_arrival_arrival_date_fk
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+              config: {tags: ["GOLD-DQ-004"]}
+      - name: hour_of_day
+        description: Halifax hour of actual arrival (0 to 23) referencing dim_time_of_day.
+        data_tests:
+          - not_null:
+              name: gold_dq_004_fact_stop_arrival_hour_of_day_not_null
+              config: {tags: ["GOLD-DQ-004"]}
+          - relationships:
+              name: gold_dq_004_fact_stop_arrival_hour_of_day_fk
+              arguments:
+                to: ref('dim_time_of_day')
+                field: hour_of_day
+              config: {tags: ["GOLD-DQ-004"]}
+      - name: route_asset_id
+        description: Route asset foreign key referencing dim_route.
+        data_tests:
+          - not_null:
+              name: gold_dq_005_fact_stop_arrival_route_not_null
+              config: {tags: ["GOLD-DQ-005"]}
+          - relationships:
+              name: gold_dq_005_fact_stop_arrival_route_fk
+              arguments:
+                to: ref('dim_route')
+                field: route_asset_id
+              config: {tags: ["GOLD-DQ-005"]}
+      - name: stop_asset_id
+        description: Stop asset foreign key referencing dim_stop.
+        data_tests:
+          - not_null:
+              name: gold_dq_005_fact_stop_arrival_stop_not_null
+              config: {tags: ["GOLD-DQ-005"]}
+          - relationships:
+              name: gold_dq_005_fact_stop_arrival_stop_fk
+              arguments:
+                to: ref('dim_stop')
+                field: stop_asset_id
+              config: {tags: ["GOLD-DQ-005"]}
+      - name: prev_stop_asset_id
+        description: Previous consecutive stop on the trip referencing dim_stop when matched to schedule.
+        data_tests:
+          - relationships:
+              name: gold_dq_005_fact_stop_arrival_prev_stop_fk
+              arguments:
+                to: ref('dim_stop')
+                field: stop_asset_id
+              config: {tags: ["GOLD-DQ-005"]}
+      - name: subsector_id
+        description: Subsector foreign key referencing dim_sector.
+        data_tests:
+          - not_null:
+              name: gold_dq_006_fact_stop_arrival_subsector_not_null
+              config: {tags: ["GOLD-DQ-006"]}
+          - relationships:
+              name: gold_dq_006_fact_stop_arrival_subsector_fk
+              arguments:
+                to: ref('dim_sector')
+                field: subsector_id
+              config: {tags: ["GOLD-DQ-006"]}
+      - name: source_id
+        description: Source foreign key referencing dim_source.
+        data_tests:
+          - not_null:
+              name: gold_dq_006_fact_stop_arrival_source_not_null
+              config: {tags: ["GOLD-DQ-006"]}
+          - relationships:
+              name: gold_dq_006_fact_stop_arrival_source_fk
+              arguments:
+                to: ref('dim_source')
+                field: source_id
+              config: {tags: ["GOLD-DQ-006"]}
+      - name: headway_complete
+        description: True when the preceding recorded bus at the stop was the immediately adjacent planned trip.
+        data_tests:
+          - not_null:
+              name: gold_dq_002_fact_stop_arrival_headway_complete_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: bunched_flag
+        description: True when complete actual headway is less than 25 percent of scheduled headway.
+        data_tests:
+          - not_null:
+              name: gold_dq_002_fact_stop_arrival_bunched_flag_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: bunched_then_long_gap_flag
+        description: True when bunched and followed by an actual headway greater than 150 percent of scheduled headway.
+        data_tests:
+          - not_null:
+              name: gold_dq_002_fact_stop_arrival_bunched_then_long_gap_flag_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+
+  - name: fact_scheduled_trip_daily
+    description: Incremental daily scheduled trip status fact supporting TRN-Q05.
+    columns:
+      - name: service_date
+        description: GTFS service date referencing dim_date.
+        data_tests:
+          - not_null:
+              name: gold_dq_002_fact_scheduled_trip_daily_service_date_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+          - relationships:
+              name: gold_dq_007_fact_scheduled_trip_daily_service_date_fk
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+              config: {tags: ["GOLD-DQ-007"]}
+      - name: scheduled_trip_id
+        description: Scheduled trip identifier from silver.scheduled_trip.
+        data_tests:
+          - not_null:
+              name: gold_dq_002_fact_scheduled_trip_daily_trip_id_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: route_asset_id
+        description: Route asset foreign key referencing dim_route.
+        data_tests:
+          - not_null:
+              name: gold_dq_007_fact_scheduled_trip_daily_route_not_null
+              config: {tags: ["GOLD-DQ-007"]}
+          - relationships:
+              name: gold_dq_007_fact_scheduled_trip_daily_route_fk
+              arguments:
+                to: ref('dim_route')
+                field: route_asset_id
+              config: {tags: ["GOLD-DQ-007"]}
+      - name: source_trip_key
+        description: GTFS trip identifier string.
+        data_tests:
+          - not_null:
+              name: gold_dq_008_fact_scheduled_trip_daily_source_trip_key_not_null
+              config: {tags: ["GOLD-DQ-008"]}
+      - name: trip_status
+        description: Observed feed status for the planned trip.
+        data_tests:
+          - not_null:
+              name: gold_dq_008_fact_scheduled_trip_daily_trip_status_not_null
+              config: {tags: ["GOLD-DQ-008"]}
+          - accepted_values:
+              name: gold_dq_008_fact_scheduled_trip_daily_trip_status_accepted
+              arguments:
+                values: ["Seen", "Cancelled", "Not seen", "Not covered", "Not yet due"]
+              config: {tags: ["GOLD-DQ-008"]}
+      - name: coverage_gap_seconds
+        description: Maximum allowed fetch gap in seconds used to determine feed coverage (300 s).
+        data_tests:
+          - not_null:
+              name: gold_dq_008_fact_scheduled_trip_daily_coverage_gap_not_null
+              config: {tags: ["GOLD-DQ-008"]}
+
+  - name: fact_road_closure
+    description: Street and sidewalk closure fact enriched with 20 m bus route proximity.
+    columns:
+      - name: closure_event_id
+        description: Primary key corresponding to silver.road_closure.event_id.
+        data_tests:
+          - unique:
+              name: gold_dq_002_fact_road_closure_event_id_unique
+              config: {tags: ["GOLD-DQ-002"]}
+          - not_null:
+              name: gold_dq_002_fact_road_closure_event_id_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: source_event_key
+        description: Source closure key.
+        data_tests:
+          - not_null:
+              name: gold_dq_010_fact_road_closure_source_event_key_not_null
+              config: {tags: ["GOLD-DQ-010"]}
+      - name: start_date
+        description: Closure start date referencing dim_date.
+        data_tests:
+          - not_null:
+              name: gold_dq_009_fact_road_closure_start_date_not_null
+              config: {tags: ["GOLD-DQ-009"]}
+          - relationships:
+              name: gold_dq_009_fact_road_closure_start_date_fk
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+              config: {tags: ["GOLD-DQ-009"]}
+      - name: subsector_id
+        description: Subsector foreign key referencing dim_sector.
+        data_tests:
+          - not_null:
+              name: gold_dq_009_fact_road_closure_subsector_not_null
+              config: {tags: ["GOLD-DQ-009"]}
+          - relationships:
+              name: gold_dq_009_fact_road_closure_subsector_fk
+              arguments:
+                to: ref('dim_sector')
+                field: subsector_id
+              config: {tags: ["GOLD-DQ-009"]}
+      - name: source_id
+        description: Source foreign key referencing dim_source.
+        data_tests:
+          - not_null:
+              name: gold_dq_009_fact_road_closure_source_not_null
+              config: {tags: ["GOLD-DQ-009"]}
+          - relationships:
+              name: gold_dq_009_fact_road_closure_source_fk
+              arguments:
+                to: ref('dim_source')
+                field: source_id
+              config: {tags: ["GOLD-DQ-009"]}
+      - name: closure_type_code
+        description: Closure classification (Full, Partial, Lane, Sidewalk).
+        data_tests:
+          - not_null:
+              name: gold_dq_010_fact_road_closure_type_not_null
+              config: {tags: ["GOLD-DQ-010"]}
+          - accepted_values:
+              name: gold_dq_010_fact_road_closure_type_accepted
+              arguments:
+                values: ["Full", "Partial", "Lane", "Sidewalk"]
+              config: {tags: ["GOLD-DQ-010"]}
+      - name: in_effect_flag
+        description: True when current timestamp falls between event_start_ts and event_end_ts.
+        data_tests:
+          - not_null:
+              name: gold_dq_010_fact_road_closure_in_effect_flag_not_null
+              config: {tags: ["GOLD-DQ-010"]}
+      - name: near_bus_route_flag
+        description: True when at least one active transit route passes within 20 m in UTM Zone 20N.
+        data_tests:
+          - not_null:
+              name: gold_dq_010_fact_road_closure_near_bus_route_flag_not_null
+              config: {tags: ["GOLD-DQ-010"]}
+
+  - name: fact_building_permit
+    description: Issued building permit fact with net housing unit counts and completion duration.
+    columns:
+      - name: permit_event_id
+        description: Primary key corresponding to silver.building_permit.event_id.
+        data_tests:
+          - unique:
+              name: gold_dq_002_fact_building_permit_event_id_unique
+              config: {tags: ["GOLD-DQ-002"]}
+          - not_null:
+              name: gold_dq_002_fact_building_permit_event_id_not_null
+              config: {tags: ["GOLD-DQ-002"]}
+      - name: permit_number
+        description: Municipal building permit identifier.
+        data_tests:
+          - not_null:
+              name: gold_dq_012_fact_building_permit_number_not_null
+              config: {tags: ["GOLD-DQ-012"]}
+      - name: issue_date
+        description: Permit issue date referencing dim_date.
+        data_tests:
+          - not_null:
+              name: gold_dq_011_fact_building_permit_issue_date_not_null
+              config: {tags: ["GOLD-DQ-011"]}
+          - relationships:
+              name: gold_dq_011_fact_building_permit_issue_date_fk
+              arguments:
+                to: ref('dim_date')
+                field: calendar_date
+              config: {tags: ["GOLD-DQ-011"]}
+      - name: issue_year
+        description: Four-digit issue year.
+        data_tests:
+          - not_null:
+              name: gold_dq_012_fact_building_permit_issue_year_not_null
+              config: {tags: ["GOLD-DQ-012"]}
+      - name: subsector_id
+        description: Subsector foreign key referencing dim_sector.
+        data_tests:
+          - not_null:
+              name: gold_dq_011_fact_building_permit_subsector_not_null
+              config: {tags: ["GOLD-DQ-011"]}
+          - relationships:
+              name: gold_dq_011_fact_building_permit_subsector_fk
+              arguments:
+                to: ref('dim_sector')
+                field: subsector_id
+              config: {tags: ["GOLD-DQ-011"]}
+      - name: source_id
+        description: Source foreign key referencing dim_source.
+        data_tests:
+          - not_null:
+              name: gold_dq_011_fact_building_permit_source_not_null
+              config: {tags: ["GOLD-DQ-011"]}
+          - relationships:
+              name: gold_dq_011_fact_building_permit_source_fk
+              arguments:
+                to: ref('dim_source')
+                field: source_id
+              config: {tags: ["GOLD-DQ-011"]}
+      - name: permit_type_code
+        description: Permit type (New, Alteration, Demolition).
+        data_tests:
+          - not_null:
+              name: gold_dq_012_fact_building_permit_type_not_null
+              config: {tags: ["GOLD-DQ-012"]}
+          - accepted_values:
+              name: gold_dq_012_fact_building_permit_type_accepted
+              arguments:
+                values: ["New", "Alteration", "Demolition"]
+              config: {tags: ["GOLD-DQ-012"]}
+      - name: net_units_count
+        description: Net dwelling units added (units_created_count minus units_removed_count).
+        data_tests:
+          - not_null:
+              name: gold_dq_012_fact_building_permit_net_units_not_null
+              config: {tags: ["GOLD-DQ-012"]}

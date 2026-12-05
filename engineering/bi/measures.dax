@@ -1,0 +1,340 @@
+// Halifax Digital Twin - Power BI measures over the Gold star schema
+// 27 Nov 2026. Paste into DAX query view, choose "Update model: Add new measures",
+// then run the query. Needs steps 2 to 5 of engineering/bi/powerbi-model.md done first
+// (table renames, relationships, segment_key) and an empty table named _Measures.
+// The columns each measure reads are listed in section 1 of that guide.
+//
+// Thresholds match config/business-rules.yaml and database/gold/reconcile_gold.sql:
+// on time -60 to +300 s (pre-computed in the *_flag columns), bunched < 0.25 x planned
+// headway, long gap > 1.5 x, segment times valid when 0 < s <= 3600, slow ratio 1.2.
+
+DEFINE
+
+    // ---------- Transit punctuality (TRN-Q02) ----------
+
+    MEASURE '_Measures'[Arrivals recorded] =
+        COUNTROWS ( fact_stop_arrival )
+
+    MEASURE '_Measures'[Arrivals judged] =
+        CALCULATE (
+            COUNTROWS ( fact_stop_arrival ),
+            NOT ISBLANK ( fact_stop_arrival[reported_delay_seconds] )
+        )
+
+    MEASURE '_Measures'[On time arrivals] =
+        CALCULATE ( COUNTROWS ( fact_stop_arrival ), fact_stop_arrival[on_time_flag] = TRUE () )
+
+    MEASURE '_Measures'[Late arrivals] =
+        CALCULATE ( COUNTROWS ( fact_stop_arrival ), fact_stop_arrival[late_flag] = TRUE () )
+
+    MEASURE '_Measures'[Early arrivals] =
+        CALCULATE ( COUNTROWS ( fact_stop_arrival ), fact_stop_arrival[early_flag] = TRUE () )
+
+    MEASURE '_Measures'[On time %] =
+        DIVIDE ( [On time arrivals], [Arrivals judged] )
+
+    MEASURE '_Measures'[Late %] =
+        DIVIDE ( [Late arrivals], [Arrivals judged] )
+
+    MEASURE '_Measures'[Early %] =
+        DIVIDE ( [Early arrivals], [Arrivals judged] )
+
+    MEASURE '_Measures'[Average delay (min)] =
+        DIVIDE ( AVERAGE ( fact_stop_arrival[reported_delay_seconds] ), 60 )
+
+    // Arrivals counted on the calendar day they happened rather than the GTFS service day.
+    MEASURE '_Measures'[Arrivals by arrival date] =
+        CALCULATE (
+            [Arrivals recorded],
+            USERELATIONSHIP ( fact_stop_arrival[arrival_date], dim_date[calendar_date] )
+        )
+
+    // ---------- Bunching (TRN-Q03) ----------
+
+    MEASURE '_Measures'[Headways judged] =
+        CALCULATE (
+            COUNTROWS ( fact_stop_arrival ),
+            fact_stop_arrival[headway_complete] = TRUE (),
+            fact_stop_arrival[scheduled_headway_seconds] > 0
+        )
+
+    MEASURE '_Measures'[Bunched arrivals] =
+        CALCULATE ( COUNTROWS ( fact_stop_arrival ), fact_stop_arrival[bunched_flag] = TRUE () )
+
+    MEASURE '_Measures'[Bunched %] =
+        DIVIDE ( [Bunched arrivals], [Headways judged] )
+
+    MEASURE '_Measures'[Bunched then gap] =
+        CALCULATE (
+            COUNTROWS ( fact_stop_arrival ),
+            fact_stop_arrival[bunched_then_long_gap_flag] = TRUE ()
+        )
+
+    MEASURE '_Measures'[Bunched then gap %] =
+        DIVIDE ( [Bunched then gap], [Bunched arrivals] )
+
+    // ---------- Rider wait (TRN-Q04) ----------
+    // Expected wait for a rider arriving at random = sum(h^2) / (2 * sum(h)).
+    // Excess wait = recorded expected wait - planned expected wait.
+
+    MEASURE '_Measures'[Headways observed] =
+        CALCULATE (
+            COUNTROWS ( fact_stop_arrival ),
+            fact_stop_arrival[headway_complete] = TRUE (),
+            fact_stop_arrival[scheduled_headway_seconds] > 0,
+            fact_stop_arrival[actual_headway_seconds] > 0
+        )
+
+    MEASURE '_Measures'[Expected wait recorded (s)] =
+        VAR t =
+            CALCULATETABLE (
+                fact_stop_arrival,
+                fact_stop_arrival[headway_complete] = TRUE (),
+                fact_stop_arrival[scheduled_headway_seconds] > 0,
+                fact_stop_arrival[actual_headway_seconds] > 0
+            )
+        RETURN
+            DIVIDE (
+                SUMX ( t, fact_stop_arrival[actual_headway_seconds] ^ 2 ),
+                2 * SUMX ( t, fact_stop_arrival[actual_headway_seconds] )
+            )
+
+    MEASURE '_Measures'[Expected wait planned (s)] =
+        VAR t =
+            CALCULATETABLE (
+                fact_stop_arrival,
+                fact_stop_arrival[headway_complete] = TRUE (),
+                fact_stop_arrival[scheduled_headway_seconds] > 0,
+                fact_stop_arrival[actual_headway_seconds] > 0
+            )
+        RETURN
+            DIVIDE (
+                SUMX ( t, fact_stop_arrival[scheduled_headway_seconds] ^ 2 ),
+                2 * SUMX ( t, fact_stop_arrival[scheduled_headway_seconds] )
+            )
+
+    // Computed per stop, route and direction, then weighted by headways observed,
+    // the same way the Gate 2 reconciliation rolls up gold.stop_wait_comparison.
+    MEASURE '_Measures'[Excess wait (s)] =
+        VAR groups =
+            ADDCOLUMNS (
+                SUMMARIZE (
+                    fact_stop_arrival,
+                    fact_stop_arrival[stop_asset_id],
+                    fact_stop_arrival[route_asset_id],
+                    fact_stop_arrival[direction_code]
+                ),
+                "@n", [Headways observed],
+                "@excess", [Expected wait recorded (s)] - [Expected wait planned (s)]
+            )
+        VAR judged = FILTER ( groups, [@n] > 0 )
+        RETURN
+            DIVIDE ( SUMX ( judged, [@excess] * [@n] ), SUMX ( judged, [@n] ) )
+
+    MEASURE '_Measures'[Excess wait (min)] =
+        DIVIDE ( [Excess wait (s)], 60 )
+
+    // ---------- Trips run (TRN-Q05) ----------
+    // Same rules as /v1/numbers: planned = every status; not run = Not seen + Cancelled;
+    // blank when the collector covered none of the trips (no answer, not zero).
+
+    MEASURE '_Measures'[Trips planned] =
+        COUNTROWS ( fact_scheduled_trip_daily )
+
+    MEASURE '_Measures'[Trips seen] =
+        CALCULATE ( [Trips planned], fact_scheduled_trip_daily[trip_status] = "Seen" )
+
+    MEASURE '_Measures'[Trips cancelled] =
+        CALCULATE ( [Trips planned], fact_scheduled_trip_daily[trip_status] = "Cancelled" )
+
+    MEASURE '_Measures'[Trips not seen] =
+        CALCULATE ( [Trips planned], fact_scheduled_trip_daily[trip_status] = "Not seen" )
+
+    MEASURE '_Measures'[Trips not covered] =
+        CALCULATE ( [Trips planned], fact_scheduled_trip_daily[trip_status] = "Not covered" )
+
+    MEASURE '_Measures'[Trips not yet due] =
+        CALCULATE ( [Trips planned], fact_scheduled_trip_daily[trip_status] = "Not yet due" )
+
+    MEASURE '_Measures'[Trips not run] =
+        IF (
+            [Trips not covered] = [Trips planned],
+            BLANK (),
+            [Trips not seen] + [Trips cancelled]
+        )
+
+    // Share of the trips the collector could check that did not run.
+    MEASURE '_Measures'[Trips not run %] =
+        DIVIDE (
+            [Trips not run],
+            [Trips planned] - [Trips not covered] - [Trips not yet due]
+        )
+
+    // ---------- Segment speed (TRN-Q11) ----------
+
+    MEASURE '_Measures'[Segment observations] =
+        CALCULATE (
+            COUNTROWS ( fact_stop_arrival ),
+            fact_stop_arrival[segment_actual_seconds] > 0,
+            fact_stop_arrival[segment_actual_seconds] <= 3600
+        )
+
+    MEASURE '_Measures'[Median segment time (s)] =
+        CALCULATE (
+            MEDIAN ( fact_stop_arrival[segment_actual_seconds] ),
+            fact_stop_arrival[segment_actual_seconds] > 0,
+            fact_stop_arrival[segment_actual_seconds] <= 3600
+        )
+
+    MEASURE '_Measures'[Median planned segment time (s)] =
+        CALCULATE (
+            MEDIAN ( fact_stop_arrival[segment_scheduled_seconds] ),
+            fact_stop_arrival[segment_actual_seconds] > 0,
+            fact_stop_arrival[segment_actual_seconds] <= 3600
+        )
+
+    // Matches gold.segment_speed: route-path metres over median recorded time.
+    // Only defined when one segment is in context (a table with segment rows).
+    MEASURE '_Measures'[Median segment speed (km/h)] =
+        VAR metres = SELECTEDVALUE ( dim_route_segment_distance[route_path_metres] )
+        RETURN
+            DIVIDE ( metres, [Median segment time (s)] ) * 3.6
+
+    // Distance-weighted speed that rolls up to a route, corridor or whole network.
+    MEASURE '_Measures'[Average speed (km/h)] =
+        VAR t =
+            CALCULATETABLE (
+                fact_stop_arrival,
+                fact_stop_arrival[segment_actual_seconds] > 0,
+                fact_stop_arrival[segment_actual_seconds] <= 3600
+            )
+        RETURN
+            DIVIDE (
+                SUMX ( t, RELATED ( dim_route_segment_distance[route_path_metres] ) ),
+                SUMX ( t, fact_stop_arrival[segment_actual_seconds] )
+            ) * 3.6
+
+    // Share of segment-days where the day's median recorded time was more than
+    // 1.2 x the day's median planned time (slow_day_share in gold.segment_speed).
+    MEASURE '_Measures'[Slow days %] =
+        VAR days =
+            ADDCOLUMNS (
+                SUMMARIZE (
+                    FILTER (
+                        fact_stop_arrival,
+                        NOT ISBLANK ( fact_stop_arrival[segment_key] )
+                    ),
+                    fact_stop_arrival[segment_key],
+                    fact_stop_arrival[direction_code],
+                    fact_stop_arrival[service_date]
+                ),
+                "@actual", [Median segment time (s)],
+                "@planned", [Median planned segment time (s)]
+            )
+        VAR judged = FILTER ( days, NOT ISBLANK ( [@actual] ) )
+        RETURN
+            DIVIDE (
+                COUNTROWS ( FILTER ( judged, [@actual] > 1.2 * [@planned] ) ),
+                COUNTROWS ( judged )
+            )
+
+    // ---------- Road closures (PWK-Q13, PWK-Q16, TRN-Q09, TRN-Q25) ----------
+
+    MEASURE '_Measures'[Closures] =
+        COUNTROWS ( fact_road_closure )
+
+    // As of the last Gold refresh, not the moment the report is opened.
+    MEASURE '_Measures'[Closures in effect] =
+        CALCULATE ( [Closures], fact_road_closure[in_effect_flag] = TRUE () )
+
+    MEASURE '_Measures'[Closures upcoming] =
+        VAR asof = CALCULATE ( MAX ( fact_road_closure[dw_refreshed_ts] ), REMOVEFILTERS () )
+        RETURN
+            CALCULATE ( [Closures], fact_road_closure[event_start_ts] > asof )
+
+    MEASURE '_Measures'[Closures near bus routes] =
+        CALCULATE ( [Closures], fact_road_closure[near_bus_route_flag] = TRUE () )
+
+    MEASURE '_Measures'[Closures near bus routes %] =
+        DIVIDE ( [Closures near bus routes], [Closures] )
+
+    MEASURE '_Measures'[Median closure length (days)] =
+        MEDIAN ( fact_road_closure[planned_duration_days] )
+
+    MEASURE '_Measures'[Average closure length (days)] =
+        AVERAGE ( fact_road_closure[planned_duration_days] )
+
+    // ---------- Housing supply (HRE-Q08, HRE-Q29, HRE-Q30) ----------
+
+    MEASURE '_Measures'[Permits issued] =
+        COUNTROWS ( fact_building_permit )
+
+    MEASURE '_Measures'[Units created] =
+        SUM ( fact_building_permit[units_created_count] )
+
+    MEASURE '_Measures'[Units removed] =
+        SUM ( fact_building_permit[units_removed_count] )
+
+    MEASURE '_Measures'[Net new units] =
+        SUM ( fact_building_permit[net_units_count] )
+
+    MEASURE '_Measures'[Construction value] =
+        SUM ( fact_building_permit[construction_value_amount] )
+
+    MEASURE '_Measures'[Median days to completion] =
+        MEDIAN ( fact_building_permit[issue_to_completion_days] )
+
+    // Counted on the completion date instead of the issue date.
+    MEASURE '_Measures'[Permits completed] =
+        CALCULATE (
+            COUNTROWS ( fact_building_permit ),
+            USERELATIONSHIP ( fact_building_permit[completion_date], dim_date[calendar_date] ),
+            NOT ISBLANK ( fact_building_permit[completion_date] )
+        )
+
+    MEASURE '_Measures'[Net new units prior year] =
+        CALCULATE ( [Net new units], SAMEPERIODLASTYEAR ( dim_date[calendar_date] ) )
+
+    MEASURE '_Measures'[Net new units change %] =
+        DIVIDE ( [Net new units] - [Net new units prior year], [Net new units prior year] )
+
+    // ---------- Provenance (definition of done: source, as-of, tier visible) ----------
+
+    // dw_refreshed_ts was removed from the two transit facts in this model, so the
+    // Gold refresh time comes from the closure and permit facts (same dbt run).
+    MEASURE '_Measures'[Data as of] =
+        VAR latest =
+            MAXX (
+                {
+                    CALCULATE ( MAX ( fact_road_closure[dw_refreshed_ts] ), REMOVEFILTERS () ),
+                    CALCULATE ( MAX ( fact_building_permit[dw_refreshed_ts] ), REMOVEFILTERS () )
+                },
+                [Value]
+            )
+        RETURN
+            "As of " & FORMAT ( latest, "d mmm yyyy hh:nn" )
+
+    // Last service day with recorded arrivals.
+    MEASURE '_Measures'[Transit data through] =
+        "Transit to " & FORMAT ( CALCULATE ( MAX ( fact_stop_arrival[service_date] ), REMOVEFILTERS () ), "d mmm yyyy" )
+
+    MEASURE '_Measures'[Licence attribution] =
+        "Contains information licensed under the Open Government Licence – Halifax."
+
+// Sanity check: one row per route, last 7 service days in the data.
+VAR lastDay = CALCULATE ( MAX ( fact_stop_arrival[service_date] ), REMOVEFILTERS () )
+EVALUATE
+CALCULATETABLE (
+    SUMMARIZECOLUMNS (
+        dim_route[route_short_name],
+        "Arrivals judged", [Arrivals judged],
+        "On time %", [On time %],
+        "Late arrivals", [Late arrivals],
+        "Headways judged", [Headways judged],
+        "Bunched %", [Bunched %],
+        "Excess wait (s)", [Excess wait (s)],
+        "Average speed (km/h)", [Average speed (km/h)]
+    ),
+    DATESBETWEEN ( dim_date[calendar_date], lastDay - 6, lastDay )
+)
+ORDER BY [Arrivals judged] DESC

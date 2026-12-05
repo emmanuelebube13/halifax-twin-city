@@ -288,6 +288,26 @@ def _gold(db, signature):
     return bool(db.fetch_one("SELECT to_regprocedure(%s) IS NOT NULL", (signature,))[0])
 
 
+_GOLD_TABLES = frozenset({
+    "gold.fact_stop_arrival",
+    "gold.dim_route_segment_distance",
+    "gold.fact_scheduled_trip_daily",
+})
+
+
+def _gold_table(db, relname: str) -> bool:
+    """Return True when the named materialized Gold table exists and contains at least one row."""
+    if relname not in _GOLD_TABLES:
+        raise ValueError(f"Unknown gold table: {relname!r}")
+
+    def _check():
+        if not bool(db.fetch_one("SELECT to_regclass(%s) IS NOT NULL", (relname,))[0]):
+            return False
+        return bool(db.fetch_one(f"SELECT EXISTS (SELECT 1 FROM {relname} LIMIT 1)")[0])
+
+    return bool(_shared_get(db, ("gold_table", relname), 30, _check))
+
+
 def _feed_as_of(db):
     return _shared_get(
         db,
@@ -304,18 +324,30 @@ LATENESS = "gold.route_lateness_by_hour(date,date,integer,integer)"
 def _lateness_matrix(db, cfg):
     w = _window(cfg)
     early, late = cfg.on_time
-    return _shared_get(
-        db,
-        ("lateness", w["days"], early, late),
-        600,
-        lambda: db.fetch(f"""SELECT route_short_name, hour_of_day, sum(arrival_count), sum(late_count)
-                               FROM gold.route_lateness_by_hour({w['from_expr']}, {w['to_expr']}, %s::int, %s::int)
-                              GROUP BY 1, 2""", (early, late)),
-    )
+
+    def _query():
+        if _gold_table(db, "gold.fact_stop_arrival"):
+            return db.fetch(
+                f"""SELECT route_short_name, hour_of_day, count(*),
+                           count(*) FILTER (WHERE reported_delay_seconds > %s::int)
+                      FROM gold.fact_stop_arrival
+                     WHERE service_date BETWEEN {w['from_expr']} AND {w['to_expr']}
+                       AND reported_delay_seconds IS NOT NULL
+                     GROUP BY 1, 2""",
+                (late,),
+            )
+        return db.fetch(
+            f"""SELECT route_short_name, hour_of_day, sum(arrival_count), sum(late_count)
+                  FROM gold.route_lateness_by_hour({w['from_expr']}, {w['to_expr']}, %s::int, %s::int)
+                 GROUP BY 1, 2""",
+            (early, late),
+        )
+
+    return _shared_get(db, ("lateness", w["days"], early, late), 600, _query)
 
 
 def late_share_7d(db, cfg):
-    if not _gold(db, LATENESS):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, LATENESS)):
         return None, None, None
     rows = _lateness_matrix(db, cfg)
     n, late = sum(r[2] for r in rows), sum(r[3] for r in rows)
@@ -323,7 +355,7 @@ def late_share_7d(db, cfg):
 
 
 def late_share_by_route(db, cfg):
-    if not _gold(db, LATENESS):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, LATENESS)):
         return None, [], None
     by_route: dict[str, list] = {}
     for route, _, cnt, late_cnt in _lateness_matrix(db, cfg):
@@ -338,7 +370,7 @@ def late_share_by_route(db, cfg):
 
 
 def late_share_by_hour(db, cfg):
-    if not _gold(db, LATENESS):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, LATENESS)):
         return None, [], None
     by_hour: dict[int, list] = {}
     for _, hour, cnt, late_cnt in _lateness_matrix(db, cfg):
@@ -359,18 +391,30 @@ def _bunching_by_hour_rows(db, cfg):
     m = _measures(cfg)
     bunched_ratio = m.get("bunched_ratio", 0.25)
     long_gap_ratio = m.get("long_gap_ratio", 1.5)
-    return _shared_get(
-        db,
-        ("bunching", w["days"], bunched_ratio, long_gap_ratio),
-        600,
-        lambda: db.fetch(f"""SELECT hour_of_day, sum(headways_judged), sum(bunched_count)
-                               FROM gold.bunching_by_route_hour({w['from_expr']}, {w['to_expr']}, %s::numeric, %s::numeric)
-                              GROUP BY 1""", (bunched_ratio, long_gap_ratio)),
-    )
+
+    def _query():
+        if _gold_table(db, "gold.fact_stop_arrival"):
+            return db.fetch(
+                f"""SELECT hour_of_day, count(*),
+                           count(*) FILTER (WHERE actual_headway_seconds < %s::numeric * scheduled_headway_seconds)
+                      FROM gold.fact_stop_arrival
+                     WHERE service_date BETWEEN {w['from_expr']} AND {w['to_expr']}
+                       AND headway_complete AND scheduled_headway_seconds > 0
+                     GROUP BY 1""",
+                (bunched_ratio,),
+            )
+        return db.fetch(
+            f"""SELECT hour_of_day, sum(headways_judged), sum(bunched_count)
+                  FROM gold.bunching_by_route_hour({w['from_expr']}, {w['to_expr']}, %s::numeric, %s::numeric)
+                 GROUP BY 1""",
+            (bunched_ratio, long_gap_ratio),
+        )
+
+    return _shared_get(db, ("bunching", w["days"], bunched_ratio, long_gap_ratio), 600, _query)
 
 
 def bunched_share_7d(db, cfg):
-    if not _gold(db, BUNCHING):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, BUNCHING)):
         return None, None, None
     rows = _bunching_by_hour_rows(db, cfg)
     n, b = sum(r[1] for r in rows), sum(r[2] for r in rows)
@@ -378,7 +422,7 @@ def bunched_share_7d(db, cfg):
 
 
 def bunched_by_hour(db, cfg):
-    if not _gold(db, BUNCHING):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, BUNCHING)):
         return None, [], None
     rows = sorted(_bunching_by_hour_rows(db, cfg))
     series = [{"t": f"{int(h):02d}", "value": _share(b, n)} for h, n, b in rows]
@@ -391,20 +435,39 @@ STOP_WAIT = "gold.stop_wait_comparison(date,date)"
 
 def _stop_wait_by_route_rows(db, cfg):
     w = _window(cfg)
-    return _shared_get(
-        db,
-        ("stop_wait", w["days"]),
-        600,
-        lambda: db.fetch(f"""SELECT route_short_name,
-                                    sum(excess_wait_seconds * headways_observed),
-                                    sum(headways_observed)
-                               FROM gold.stop_wait_comparison({w['from_expr']}, {w['to_expr']})
-                              GROUP BY 1"""),
-    )
+
+    def _query():
+        if _gold_table(db, "gold.fact_stop_arrival"):
+            return db.fetch(
+                f"""WITH per_stop AS (
+                        SELECT route_short_name,
+                               count(*) AS headways_observed,
+                               round(sum(actual_headway_seconds ^ 2) / (2 * sum(actual_headway_seconds))
+                                     - sum(scheduled_headway_seconds ^ 2) / (2 * sum(scheduled_headway_seconds)), 1) AS excess_wait_seconds
+                          FROM gold.fact_stop_arrival
+                         WHERE service_date BETWEEN {w['from_expr']} AND {w['to_expr']}
+                           AND headway_complete AND scheduled_headway_seconds > 0 AND actual_headway_seconds > 0
+                         GROUP BY stop_asset_id, stop_code, stop_name, route_asset_id, route_short_name, direction_code
+                    )
+                    SELECT route_short_name,
+                           sum(excess_wait_seconds * headways_observed),
+                           sum(headways_observed)
+                      FROM per_stop
+                     GROUP BY 1"""
+            )
+        return db.fetch(
+            f"""SELECT route_short_name,
+                       sum(excess_wait_seconds * headways_observed),
+                       sum(headways_observed)
+                  FROM gold.stop_wait_comparison({w['from_expr']}, {w['to_expr']})
+                 GROUP BY 1"""
+        )
+
+    return _shared_get(db, ("stop_wait", w["days"]), 600, _query)
 
 
 def excess_wait_7d(db, cfg):
-    if not _gold(db, STOP_WAIT):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, STOP_WAIT)):
         return None, None, None
     rows = _stop_wait_by_route_rows(db, cfg)
     weighted = [float(r[1]) for r in rows if r[1] is not None]
@@ -414,7 +477,7 @@ def excess_wait_7d(db, cfg):
 
 
 def excess_wait_by_route(db, cfg):
-    if not _gold(db, STOP_WAIT):
+    if not (_gold_table(db, "gold.fact_stop_arrival") or _gold(db, STOP_WAIT)):
         return None, [], None
     rows = [(r[0], float(r[1]) / float(r[2]), r[2]) for r in _stop_wait_by_route_rows(db, cfg)
             if r[1] is not None and r[2] is not None and r[2] >= 20]
@@ -452,8 +515,24 @@ def _day_counts(db, gap: int, day: dt.date) -> dict:
     ttl = 86400 if _day_complete(day) else 600
     if hit and time.monotonic() - hit[0] < ttl:
         return hit[1]
-    counts = dict(db.fetch("""SELECT trip_status, count(*)
-                                FROM gold.scheduled_trip_status(%s::date, now(), %s::int) GROUP BY 1""", (day, gap)))
+    counts = None
+    if gap == 300 and _day_complete(day) and _gold_table(db, "gold.fact_scheduled_trip_daily"):
+        rows = db.fetch(
+            """SELECT trip_status, count(*)
+                 FROM gold.fact_scheduled_trip_daily
+                WHERE service_date = %s::date
+                  AND coverage_gap_seconds = 300
+                  AND trip_status <> 'Not yet due'
+                GROUP BY 1""",
+            (day,),
+        )
+        if rows:
+            counts = dict(rows)
+    if counts is None:
+        if not _gold(db, TRIP_STATUS):
+            return {}
+        counts = dict(db.fetch("""SELECT trip_status, count(*)
+                                    FROM gold.scheduled_trip_status(%s::date, now(), %s::int) GROUP BY 1""", (day, gap)))
     with _DAY_LOCK:
         _DAY_COUNTS.setdefault(db, {})[key] = (time.monotonic(), counts)
     return counts
@@ -471,9 +550,12 @@ def _trip_status_counts(db, cfg, day: dt.date):
 
 def _trip_number(kind):
     def compute(db, cfg):
-        if not _gold(db, TRIP_STATUS):
+        gap = int(_measures(cfg).get("coverage_gap_seconds", 300))
+        day = _halifax_now().date() - dt.timedelta(days=1)
+        if not (_gold(db, TRIP_STATUS)
+                or (gap == 300 and _day_complete(day) and _gold_table(db, "gold.fact_scheduled_trip_daily"))):
             return None, None, None
-        counts = _trip_status_counts(db, cfg, _halifax_now().date() - dt.timedelta(days=1))
+        counts = _day_counts(db, gap, day)
         if not counts:
             return None, None, None
         value = {"not_run": counts.get("Not seen", 0) + counts.get("Cancelled", 0),
@@ -487,9 +569,9 @@ def _trip_number(kind):
 
 
 def trips_not_run_by_day(db, cfg):
-    if not _gold(db, TRIP_STATUS):
-        return None, [], None
     gap = int(_measures(cfg).get("coverage_gap_seconds", 300))
+    if not (_gold(db, TRIP_STATUS) or (gap == 300 and _gold_table(db, "gold.fact_scheduled_trip_daily"))):
+        return None, [], None
     today = _halifax_now().date()
     days = [today - dt.timedelta(days=n) for n in range(7, 0, -1)]
     series = []
@@ -510,15 +592,66 @@ def _segments(db, cfg):
     w = _window(cfg, "segment_window_days", 28)
     m = _measures(cfg)
     slow_ratio = m.get("slow_ratio", 1.2)
-    return _shared_get(
-        db,
-        ("segments", w["days"], slow_ratio),
-        600,
-        lambda: db.fetch(f"""SELECT route_short_name, from_stop_name, to_stop_name, median_speed_km_per_hour,
-                                    slow_day_share, days_observed
-                               FROM gold.segment_speed({w['from_expr']}, {w['to_expr']}, %s::numeric)""",
-                         (slow_ratio,)),
-    )
+
+    def _query():
+        if _gold_table(db, "gold.fact_stop_arrival") and _gold_table(db, "gold.dim_route_segment_distance"):
+            return db.fetch(
+                f"""WITH valid AS (
+                        SELECT service_date, route_asset_id, direction_code,
+                               prev_stop_asset_id AS from_stop_asset_id,
+                               stop_asset_id AS to_stop_asset_id,
+                               segment_actual_seconds AS actual_seconds,
+                               segment_scheduled_seconds AS scheduled_seconds
+                          FROM gold.fact_stop_arrival
+                         WHERE service_date BETWEEN {w['from_expr']} AND {w['to_expr']}
+                           AND prev_stop_asset_id IS NOT NULL
+                           AND segment_scheduled_seconds IS NOT NULL
+                           AND segment_actual_seconds > 0 AND segment_actual_seconds <= 3600
+                    ),
+                    daily AS (
+                        SELECT route_asset_id, direction_code, from_stop_asset_id, to_stop_asset_id, service_date,
+                               percentile_cont(0.5) WITHIN GROUP (ORDER BY actual_seconds)    AS day_actual,
+                               percentile_cont(0.5) WITHIN GROUP (ORDER BY scheduled_seconds) AS day_scheduled
+                          FROM valid
+                         GROUP BY 1, 2, 3, 4, 5
+                    ),
+                    overall AS (
+                        SELECT route_asset_id, direction_code, from_stop_asset_id, to_stop_asset_id,
+                               count(*) AS observation_count,
+                               percentile_cont(0.5) WITHIN GROUP (ORDER BY actual_seconds)    AS median_actual
+                          FROM valid
+                         GROUP BY 1, 2, 3, 4
+                    ),
+                    days AS (
+                        SELECT route_asset_id, direction_code, from_stop_asset_id, to_stop_asset_id,
+                               count(*) AS days_observed,
+                               count(*) FILTER (WHERE day_actual > %s::numeric * day_scheduled) AS slow_days
+                          FROM daily
+                         GROUP BY 1, 2, 3, 4
+                    )
+                    SELECT r.route_short_name, sf.stop_name AS from_stop_name, st.stop_name AS to_stop_name,
+                           round((d_dist.route_path_metres / o.median_actual * 3.6)::numeric, 1) AS median_speed_km_per_hour,
+                           round(d.slow_days::numeric / d.days_observed, 4) AS slow_day_share,
+                           d.days_observed
+                      FROM overall o
+                      JOIN days d USING (route_asset_id, direction_code, from_stop_asset_id, to_stop_asset_id)
+                      JOIN silver.route r ON r.asset_id = o.route_asset_id
+                      JOIN silver.stop sf ON sf.asset_id = o.from_stop_asset_id
+                      JOIN silver.stop st ON st.asset_id = o.to_stop_asset_id
+                      JOIN gold.dim_route_segment_distance d_dist
+                        ON d_dist.route_asset_id = o.route_asset_id
+                       AND d_dist.from_stop_asset_id = o.from_stop_asset_id
+                       AND d_dist.to_stop_asset_id = o.to_stop_asset_id""",
+                (slow_ratio,),
+            )
+        return db.fetch(
+            f"""SELECT route_short_name, from_stop_name, to_stop_name, median_speed_km_per_hour,
+                       slow_day_share, days_observed
+                  FROM gold.segment_speed({w['from_expr']}, {w['to_expr']}, %s::numeric)""",
+            (slow_ratio,),
+        )
+
+    return _shared_get(db, ("segments", w["days"], slow_ratio), 600, _query)
 
 
 def _consistently_slow(rows, cfg):
@@ -528,7 +661,8 @@ def _consistently_slow(rows, cfg):
 
 
 def slow_segments_count(db, cfg):
-    if not _gold(db, SEGMENTS):
+    if not ((_gold_table(db, "gold.fact_stop_arrival") and _gold_table(db, "gold.dim_route_segment_distance"))
+            or _gold(db, SEGMENTS)):
         return None, None, None
     rows = _segments(db, cfg)
     if not rows:
@@ -537,7 +671,8 @@ def slow_segments_count(db, cfg):
 
 
 def slowest_segments(db, cfg):
-    if not _gold(db, SEGMENTS):
+    if not ((_gold_table(db, "gold.fact_stop_arrival") and _gold_table(db, "gold.dim_route_segment_distance"))
+            or _gold(db, SEGMENTS)):
         return None, [], None
     observed = _segments(db, cfg)
     rows = _consistently_slow(observed, cfg)
